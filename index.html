@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>跑跑卡丁车 · Mini Kart Racer</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0b1026; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #game { position: fixed; inset: 0; }
+  canvas { display: block; }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+
+  /* speed gauge bottom-right */
+  #speedBox { position: absolute; right: 22px; bottom: 22px; text-align: right; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.6); }
+  #speedVal { font-size: 54px; font-weight: 800; line-height: .9; letter-spacing: -1px; }
+  #speedUnit { font-size: 16px; opacity: .8; font-weight: 600; }
+
+  /* lap + rank top-left */
+  #infoBox { position: absolute; left: 22px; top: 18px; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.6); }
+  #rank { font-size: 40px; font-weight: 800; }
+  #rank small { font-size: 18px; opacity: .8; font-weight: 600; }
+  #lap { font-size: 22px; font-weight: 700; margin-top: 2px; }
+
+  /* nitro gauge bottom-left */
+  #nitroWrap { position: absolute; left: 22px; bottom: 26px; width: 220px; }
+  #nitroLabel { color:#fff; font-weight:700; font-size:14px; margin-bottom:6px; text-shadow:0 2px 6px rgba(0,0,0,.6); }
+  #nitroBar { height: 18px; border-radius: 10px; background: rgba(255,255,255,.15); border: 2px solid rgba(255,255,255,.35); overflow: hidden; }
+  #nitroFill { height: 100%; width: 0%; border-radius: 8px; background: linear-gradient(90deg,#16d3ff,#3a6bff); transition: width .08s linear; }
+  #nitroFill.ready { background: linear-gradient(90deg,#ffd23a,#ff7a18); box-shadow: 0 0 14px #ff9d2e; }
+
+  /* item slot top-right */
+  #itemSlot { position: absolute; right: 22px; top: 18px; width: 86px; height: 86px; border-radius: 16px;
+    background: rgba(255,255,255,.12); border: 3px solid rgba(255,255,255,.4); display:flex; align-items:center; justify-content:center; font-size: 46px; }
+  #itemSlot .hint { position:absolute; bottom:-22px; right:0; font-size:12px; color:#fff; opacity:.8; white-space:nowrap; }
+
+  /* center messages */
+  #centerMsg { position:absolute; left:50%; top:38%; transform:translate(-50%,-50%); color:#fff; font-size:120px; font-weight:900;
+    text-shadow:0 6px 24px rgba(0,0,0,.6); opacity:0; transition:opacity .25s, transform .25s; }
+  #toast { position:absolute; left:50%; top:62%; transform:translate(-50%,-50%); color:#fff; font-size:24px; font-weight:800;
+    background:rgba(0,0,0,.45); padding:8px 18px; border-radius:30px; opacity:0; transition:opacity .3s; }
+
+  /* drift indicator */
+  #driftFx { position:absolute; left:50%; bottom:70px; transform:translateX(-50%); font-size:22px; font-weight:900; opacity:0; transition:opacity .15s; }
+
+  /* overlay screens */
+  .overlay { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; flex-direction:column;
+    background:radial-gradient(circle at 50% 30%, rgba(40,60,140,.85), rgba(8,10,30,.95)); color:#fff; text-align:center; }
+  .overlay.hidden { display:none; }
+  .card { background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.18); border-radius:22px; padding:34px 44px; max-width:560px; backdrop-filter: blur(6px); }
+  .card h1 { font-size:46px; font-weight:900; background:linear-gradient(90deg,#ffd23a,#ff5a8a,#16d3ff); -webkit-background-clip:text; background-clip:text; color:transparent; margin-bottom:10px; }
+  .card p { opacity:.9; line-height:1.7; margin:10px 0; font-size:15px; }
+  .keys { display:grid; grid-template-columns:auto auto; gap:8px 18px; justify-content:center; margin:18px 0; font-size:14px; }
+  .keys b { display:inline-block; min-width:64px; background:rgba(255,255,255,.16); border-radius:7px; padding:3px 8px; font-weight:700; }
+  button.start { pointer-events:auto; margin-top:14px; font-size:22px; font-weight:800; padding:14px 46px; border:none; border-radius:40px; cursor:pointer;
+    background:linear-gradient(90deg,#ff7a18,#ff3a6e); color:#fff; box-shadow:0 8px 24px rgba(255,80,110,.45); transition:transform .12s; }
+  button.start:hover { transform:translateY(-2px) scale(1.03); }
+  #resultList { text-align:left; margin:14px auto; font-size:18px; }
+  #resultList div { padding:6px 10px; border-radius:8px; margin:4px 0; }
+  #resultList div.me { background:rgba(255,210,58,.22); font-weight:800; }
+  .small { font-size:12px; opacity:.6; margin-top:14px; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<!-- HUD -->
+<div id="hud">
+  <div id="infoBox">
+    <div id="rank">1<small>/6</small></div>
+    <div id="lap">LAP 1/3</div>
+  </div>
+  <div id="itemSlot"><span id="itemIcon"></span><div class="hint">空格使用</div></div>
+  <div id="nitroWrap">
+    <div id="nitroLabel">氮气槽 · 漂移积攒</div>
+    <div id="nitroBar"><div id="nitroFill"></div></div>
+  </div>
+  <div id="speedBox"><div id="speedVal">0</div><div id="speedUnit">KM/H</div></div>
+  <div id="centerMsg"></div>
+  <div id="toast"></div>
+  <div id="driftFx"></div>
+</div>
+
+<!-- Start screen -->
+<div id="startScreen" class="overlay">
+  <div class="card">
+    <h1>跑跑卡丁车 · Mini Kart</h1>
+    <p>3 圈竞速,击败 5 名 AI 车手。过弯<b>漂移</b>积攒氮气,松开喷射加速,沿途抢道具用香蕉和导弹阻击对手!</p>
+    <div class="keys">
+      <span><b>↑ / W</b> 加速</span><span><b>↓ / S</b> 刹车/倒车</span>
+      <span><b>← → / A D</b> 转向</span><span><b>Shift</b> 漂移</span>
+      <span><b>空格</b> 使用道具</span><span><b>R</b> 重新开始</span>
+    </div>
+    <button class="start" id="startBtn">开始比赛</button>
+    <div class="small">提示:边转向边按住 Shift 才能漂移积氮气</div>
+  </div>
+</div>
+
+<!-- Result screen -->
+<div id="resultScreen" class="overlay hidden">
+  <div class="card">
+    <h1 id="resultTitle">比赛结束</h1>
+    <div id="resultList"></div>
+    <button class="start" id="restartBtn">再来一局</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+"use strict";
+
+// ============================================================
+//  基础场景
+// ============================================================
+const container = document.getElementById('game');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8fd0ff);
+scene.fog = new THREE.Fog(0x8fd0ff, 180, 360);
+
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 1200);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// 光照
+const hemi = new THREE.HemisphereLight(0xffffff, 0x4a7a4a, 0.9);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 0.95);
+sun.position.set(80, 160, 60);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 10; sun.shadow.camera.far = 500;
+sun.shadow.camera.left = -160; sun.shadow.camera.right = 160;
+sun.shadow.camera.top = 160; sun.shadow.camera.bottom = -160;
+scene.add(sun);
+
+// 地面草地
+const groundGeo = new THREE.PlaneGeometry(1400, 1400);
+const groundMat = new THREE.MeshLambertMaterial({ color: 0x4ea64e });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.05;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ============================================================
+//  赛道:由样条曲线生成封闭跑道
+// ============================================================
+const ctrl = [
+  [0,0,-95],[55,0,-80],[92,0,-30],[80,0,40],[45,0,78],
+  [-5,0,70],[-30,0,95],[-78,0,80],[-100,0,25],[-90,0,-40],[-50,0,-85]
+];
+const ctrlPts = ctrl.map(p => new THREE.Vector3(p[0], p[1], p[2]));
+const trackCurve = new THREE.CatmullRomCurve3(ctrlPts, true, 'catmullrom', 0.5);
+
+const ROAD_W = 15;            // 路面半宽
+const SAMPLES = 600;          // 中心线采样数(用于进度/AI)
+const center = [];            // {pos, tangent, normal}
+for (let i = 0; i < SAMPLES; i++) {
+  const t = i / SAMPLES;
+  const pos = trackCurve.getPointAt(t);
+  const tan = trackCurve.getTangentAt(t).normalize();
+  const nor = new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0), tan).normalize();
+  center.push({ pos, tan, nor });
+}
+
+// 路面网格
+(function buildRoad() {
+  const positions = [], indices = [], uvs = [];
+  for (let i = 0; i <= SAMPLES; i++) {
+    const c = center[i % SAMPLES];
+    const l = c.pos.clone().addScaledVector(c.nor, ROAD_W);
+    const r = c.pos.clone().addScaledVector(c.nor, -ROAD_W);
+    positions.push(l.x, 0.02, l.z, r.x, 0.02, r.z);
+    uvs.push(0, i / 8, 1, i / 8);
+  }
+  for (let i = 0; i < SAMPLES; i++) {
+    const a = i * 2, b = i * 2 + 1, c2 = i * 2 + 2, d = i * 2 + 3;
+    indices.push(a, b, c2, b, d, c2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshLambertMaterial({ color: 0x40454f });
+  const road = new THREE.Mesh(geo, mat);
+  road.receiveShadow = true;
+  scene.add(road);
+
+  // 路缘红白边线
+  function buildKerb(side) {
+    const p = [], idx = [];
+    for (let i = 0; i <= SAMPLES; i++) {
+      const c = center[i % SAMPLES];
+      const inner = c.pos.clone().addScaledVector(c.nor, side * (ROAD_W - 0.4));
+      const outer = c.pos.clone().addScaledVector(c.nor, side * (ROAD_W + 1.2));
+      p.push(inner.x, 0.05, inner.z, outer.x, 0.05, outer.z);
+    }
+    for (let i = 0; i < SAMPLES; i++) {
+      const a = i*2, b=i*2+1, c2=i*2+2, d=i*2+3;
+      idx.push(a,b,c2,b,d,c2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p,3));
+    g.setIndex(idx); g.computeVertexNormals();
+    // 顶点着色红白相间
+    const colors = [];
+    for (let i=0;i<=SAMPLES;i++){ const c = (i%2===0)?[0.9,0.15,0.15]:[0.95,0.95,0.95]; colors.push(...c,...c); }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+    const m = new THREE.MeshLambertMaterial({ vertexColors:true });
+    scene.add(new THREE.Mesh(g,m));
+  }
+  buildKerb(1); buildKerb(-1);
+
+  // 中线虚线
+  for (let i = 0; i < SAMPLES; i += 8) {
+    const c = center[i];
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 3),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    dash.rotation.x = -Math.PI/2;
+    dash.rotation.z = Math.atan2(c.tan.x, c.tan.z);
+    dash.position.set(c.pos.x, 0.06, c.pos.z);
+    scene.add(dash);
+  }
+})();
+
+// 起跑线
+const startIdx = 0;
+(function startLine(){
+  const c = center[startIdx];
+  const g = new THREE.PlaneGeometry(ROAD_W*2, 4);
+  const cv = document.createElement('canvas'); cv.width=128; cv.height=32;
+  const cx = cv.getContext('2d');
+  for(let y=0;y<2;y++) for(let x=0;x<16;x++){ cx.fillStyle=((x+y)%2)?'#fff':'#111'; cx.fillRect(x*8,y*16,8,16); }
+  const tex = new THREE.CanvasTexture(cv);
+  const m = new THREE.MeshBasicMaterial({ map: tex });
+  const mesh = new THREE.Mesh(g,m);
+  mesh.rotation.x=-Math.PI/2;
+  mesh.rotation.z = Math.atan2(c.tan.x, c.tan.z);
+  mesh.position.set(c.pos.x, 0.07, c.pos.z);
+  scene.add(mesh);
+})();
+
+// 装饰:周围随机树木
+(function decor(){
+  const trunkMat = new THREE.MeshLambertMaterial({ color:0x6b4a2b });
+  const leafMat = new THREE.MeshLambertMaterial({ color:0x2f8f3a });
+  for (let i=0;i<70;i++){
+    const idx = Math.floor(Math.random()*SAMPLES);
+    const c = center[idx];
+    const sideDist = (ROAD_W + 8 + Math.random()*40) * (Math.random()<0.5?1:-1);
+    const pos = c.pos.clone().addScaledVector(c.nor, sideDist);
+    const h = 5+Math.random()*5;
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.7,h,6), trunkMat);
+    trunk.position.set(pos.x, h/2, pos.z); trunk.castShadow=true;
+    const leaf = new THREE.Mesh(new THREE.ConeGeometry(2.6+Math.random()*1.5, 6, 7), leafMat);
+    leaf.position.set(pos.x, h+2, pos.z); leaf.castShadow=true;
+    scene.add(trunk, leaf);
+  }
+})();
+
+// ============================================================
+//  卡丁车工厂
+// ============================================================
+function makeKart(color) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshLambertMaterial({ color });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 3.4), bodyMat);
+  body.position.y = 0.7; body.castShadow = true;
+  g.add(body);
+  // 驾驶舱
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.9, 1.4),
+    new THREE.MeshLambertMaterial({ color: 0x222233 }));
+  cab.position.set(0, 1.35, -0.2); cab.castShadow = true;
+  g.add(cab);
+  // 头盔
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 12),
+    new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  helmet.position.set(0, 1.9, -0.2);
+  g.add(helmet);
+  // 轮子
+  const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111111 });
+  const wheelGeo = new THREE.CylinderGeometry(0.6, 0.6, 0.5, 14);
+  const wheels = [];
+  [[-1.2,0.6,1.1],[1.2,0.6,1.1],[-1.2,0.6,-1.1],[1.2,0.6,-1.1]].forEach(p=>{
+    const w = new THREE.Mesh(wheelGeo, wheelMat);
+    w.rotation.z = Math.PI/2; w.position.set(p[0],p[1],p[2]); w.castShadow=true;
+    g.add(w); wheels.push(w);
+  });
+  // 尾翼
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(2.4,0.15,0.6),
+    new THREE.MeshLambertMaterial({ color: 0x222233 }));
+  wing.position.set(0,1.45,-1.7); g.add(wing);
+  // 氮气尾焰
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.4, 2.2, 10),
+    new THREE.MeshBasicMaterial({ color: 0x33c5ff, transparent:true, opacity:0.9 }));
+  flame.rotation.x = -Math.PI/2;
+  flame.position.set(0, 0.7, -2.4);
+  flame.visible = false;
+  g.add(flame);
+  g.userData.flame = flame;
+  g.userData.wheels = wheels;
+  scene.add(g);
+  return g;
+}
+
+const KART_COLORS = [0xff3a3a, 0x3a7bff, 0xffc83a, 0x9b59ff, 0x2fd06a, 0xff7ad0];
+const KART_NAMES  = ['你', '小明', '阿强', '雷恩', '娜娜', '老王'];
+
+// ============================================================
+//  游戏状态
+// ============================================================
+const TOTAL_LAPS = 3;
+const NUM_KARTS = 6;
+const ITEMS = ['banana', 'missile', 'boost'];
+const ITEM_ICON = { banana:'🍌', missile:'🚀', boost:'⚡', '':'' };
+
+let karts = [];
+let player = null;
+let running = false;
+let finished = false;
+let countdown = 0;       // >0 表示倒计时进行
+let raceStartLock = true; // 倒计时期间锁定操作
+let bananas = [];        // {mesh, life}
+let missiles = [];       // {mesh, vel, owner, target}
+let itemBoxes = [];      // {mesh, idx, active, respawn}
+
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space') e.preventDefault();
+  if (e.code === 'KeyR') restart();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// 取某采样点上的世界位置(含横向偏移)
+function pointOnTrack(idx, lateral) {
+  const c = center[((idx % SAMPLES) + SAMPLES) % SAMPLES];
+  return c.pos.clone().addScaledVector(c.nor, lateral);
+}
+
+// 找到离某点最近的中心线采样索引(局部搜索 + 兜底全局)
+function nearestIndex(pos, hint) {
+  let best = hint || 0, bestD = Infinity;
+  const range = hint != null ? 40 : SAMPLES;
+  const startI = hint != null ? hint - 20 : 0;
+  for (let k = 0; k < range; k++) {
+    const i = ((startI + k) % SAMPLES + SAMPLES) % SAMPLES;
+    const d = center[i].pos.distanceToSquared(pos);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+function initKarts() {
+  karts.forEach(k => { if (k.mesh) scene.remove(k.mesh); });
+  karts = [];
+  for (let i = 0; i < NUM_KARTS; i++) {
+    const mesh = makeKart(KART_COLORS[i]);
+    // 起跑阵型:在起跑线后方错开排列
+    const back = 8 + i * 6;
+    const lateral = (i % 2 === 0 ? 1 : -1) * 4;
+    const startC = center[startIdx];
+    const fwdAngle = Math.atan2(startC.tan.x, startC.tan.z);
+    const spawnIdx = (startIdx - 4 + SAMPLES) % SAMPLES; // 略微在起点前
+    const p = pointOnTrack(spawnIdx, lateral);
+    // 往后退 back 距离
+    const k = {
+      mesh,
+      isPlayer: i === 0,
+      name: KART_NAMES[i],
+      color: KART_COLORS[i],
+      pos: p.clone().addScaledVector(startC.tan, -back),
+      angle: fwdAngle,
+      speed: 0,
+      lap: 0,
+      progress: 0,           // 累计进度(圈*SAMPLES + idx)用于排名
+      idxHint: spawnIdx,
+      lastIdx: spawnIdx,
+      halfway: false,
+      item: '',
+      spin: 0,               // 打滑剩余时间
+      boost: 0,              // 氮气加速剩余时间
+      drift: 0,              // 漂移气槽 0..100
+      driftDir: 0,           // 漂移方向
+      drifting: false,
+      rank: i + 1,
+      finishTime: null,
+      aiTarget: 0,
+      aiItemCd: 2 + Math.random() * 4
+    };
+    mesh.position.copy(k.pos);
+    mesh.rotation.y = k.angle;
+    // 用全局搜索确定真实起始采样索引(出生点可能在搜索窗口之外)
+    const ni = nearestIndex(k.pos, null);
+    k.idxHint = ni; k.lastIdx = ni;
+    karts.push(k);
+  }
+  player = karts[0];
+}
+
+function initItemBoxes() {
+  itemBoxes.forEach(b => scene.remove(b.mesh));
+  itemBoxes = [];
+  const spots = [80, 180, 280, 360, 460, 540];
+  spots.forEach(idx => {
+    for (let lane of [-5, 0, 5]) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(2.4,2.4,2.4),
+        new THREE.MeshLambertMaterial({ color: 0xffe66b, emissive: 0x553300 }));
+      const p = pointOnTrack(idx, lane);
+      mesh.position.set(p.x, 1.6, p.z);
+      mesh.castShadow = true;
+      scene.add(mesh);
+      itemBoxes.push({ mesh, active: true, respawn: 0, idx, lane });
+    }
+  });
+}
+
+// ============================================================
+//  HUD 辅助
+// ============================================================
+const elSpeed = document.getElementById('speedVal');
+const elRank = document.getElementById('rank');
+const elLap = document.getElementById('lap');
+const elItem = document.getElementById('itemIcon');
+const elNitro = document.getElementById('nitroFill');
+const elCenter = document.getElementById('centerMsg');
+const elToast = document.getElementById('toast');
+const elDrift = document.getElementById('driftFx');
+
+let toastTimer = 0;
+function toast(txt, color) {
+  elToast.textContent = txt;
+  elToast.style.color = color || '#fff';
+  elToast.style.opacity = 1;
+  toastTimer = 1.6;
+}
+function showCenter(txt, color) {
+  elCenter.textContent = txt;
+  elCenter.style.color = color || '#fff';
+  elCenter.style.opacity = 1;
+  elCenter.style.transform = 'translate(-50%,-50%) scale(1.2)';
+  setTimeout(()=>{ elCenter.style.transform='translate(-50%,-50%) scale(1)'; }, 120);
+}
+function hideCenter() { elCenter.style.opacity = 0; }
+
+// ============================================================
+//  游戏流程
+// ============================================================
+function startRace() {
+  document.getElementById('startScreen').classList.add('hidden');
+  document.getElementById('resultScreen').classList.add('hidden');
+  initKarts();
+  initItemBoxes();
+  bananas.forEach(b=>scene.remove(b.mesh)); bananas=[];
+  missiles.forEach(m=>scene.remove(m.mesh)); missiles=[];
+  finished = false;
+  running = true;
+  countdown = 3.9;
+  raceStartLock = true;
+  showCenter('3', '#fff');     // 开局即显示"3"
+  // 立刻摆好相机
+  updateCamera(true);
+}
+
+function restart() {
+  startRace();
+}
+
+function endRace() {
+  finished = true;
+  running = false;
+  // 排序结算
+  const ordered = [...karts].sort((a,b)=>{
+    if (a.finishTime!=null && b.finishTime!=null) return a.finishTime-b.finishTime;
+    if (a.finishTime!=null) return -1;
+    if (b.finishTime!=null) return 1;
+    return b.progress - a.progress;
+  });
+  const myPlace = ordered.indexOf(player) + 1;
+  const title = document.getElementById('resultTitle');
+  if (myPlace === 1) { title.textContent = '🏆 冠军!'; }
+  else if (myPlace <= 3) { title.textContent = '🎉 登上领奖台!第 '+myPlace+' 名'; }
+  else { title.textContent = '冲线!第 '+myPlace+' 名'; }
+  const list = document.getElementById('resultList');
+  list.innerHTML = '';
+  ordered.forEach((k, i) => {
+    const div = document.createElement('div');
+    if (k.isPlayer) div.className = 'me';
+    const medal = ['🥇','🥈','🥉'][i] || (i+1)+'.';
+    div.textContent = `${medal}  ${k.name}`;
+    list.appendChild(div);
+  });
+  document.getElementById('resultScreen').classList.remove('hidden');
+}
+
+// ============================================================
+//  物理 / 操控
+// ============================================================
+const MAX_SPEED = 60;
+const ACCEL = 42;
+const BRAKE = 70;
+const FRICTION = 18;
+const TURN_RATE = 1.9;          // rad/s 基础
+const BOOST_MAX = 95;
+
+function forwardVec(angle) { return new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle)); }
+
+function updatePlayer(dt) {
+  const k = player;
+  if (k.finishTime != null) { coastKart(k, dt); return; }
+  const accelIn = keys['ArrowUp'] || keys['KeyW'];
+  const brakeIn = keys['ArrowDown'] || keys['KeyS'];
+  let steer = (keys['ArrowLeft']||keys['KeyA']?1:0) - (keys['ArrowRight']||keys['KeyD']?1:0);
+  const driftKey = keys['ShiftLeft'] || keys['ShiftRight'];
+
+  if (k.spin > 0) { steer = 0; }
+
+  if (!raceStartLock && k.spin <= 0) {
+    if (accelIn) k.speed += ACCEL * dt;
+    else if (brakeIn) k.speed -= BRAKE * dt;
+    else k.speed -= FRICTION * dt;
+  } else {
+    k.speed -= FRICTION * dt;
+  }
+
+  // 漂移逻辑
+  let turnMul = 1;
+  if (driftKey && steer !== 0 && k.speed > 14 && k.spin<=0) {
+    if (!k.drifting) { k.drifting = true; k.driftDir = steer; }
+    turnMul = 1.7;
+    steer = k.driftDir;        // 锁定漂移方向
+    k.drift = Math.min(100, k.drift + 55 * dt);
+    spawnDriftSpark(k);
+  } else {
+    if (k.drifting) {
+      // 松开:根据气槽给加速
+      if (k.drift > 30) {
+        const power = k.drift >= 85 ? 1.6 : (k.drift >= 55 ? 1.1 : 0.7);
+        k.boost = Math.max(k.boost, power);
+        toast(k.drift>=85?'极限氮气加速!':'氮气加速!', '#ffd23a');
+      }
+      k.drift = 0;
+      k.drifting = false;
+    }
+  }
+
+  // 转向(速度越低转向越弱)
+  const speedFactor = Math.min(1, Math.abs(k.speed) / 20);
+  k.angle += steer * TURN_RATE * turnMul * speedFactor * dt * Math.sign(k.speed||1);
+
+  applyBoostAndMove(k, dt);
+
+  // 漂移指示
+  if (k.drifting) {
+    elDrift.style.opacity = 1;
+    elDrift.textContent = k.drift>=85 ? '🔥 MAX 氮气!' : (k.drift>=55?'✨ 蓄力中…':'漂移!');
+    elDrift.style.color = k.drift>=85?'#ff5a18':(k.drift>=55?'#ffd23a':'#fff');
+  } else { elDrift.style.opacity = 0; }
+}
+
+function applyBoostAndMove(k, dt) {
+  // 氮气
+  let maxSpd = MAX_SPEED;
+  if (k.boost > 0) {
+    k.boost -= dt;
+    maxSpd = BOOST_MAX;
+    k.speed = Math.min(BOOST_MAX, k.speed + 50*dt);
+    k.mesh.userData.flame.visible = true;
+    k.mesh.userData.flame.scale.set(1+Math.random()*0.4, 1+Math.random()*0.6, 1);
+  } else {
+    k.mesh.userData.flame.visible = false;
+  }
+  k.speed = Math.max(-18, Math.min(maxSpd, k.speed));
+
+  // 打滑
+  if (k.spin > 0) {
+    k.spin -= dt;
+    k.mesh.rotation.y += 12 * dt;
+    k.speed *= 0.92;
+  }
+
+  // 移动
+  const fwd = forwardVec(k.angle);
+  k.pos.addScaledVector(fwd, k.speed * dt);
+
+  // 出界检测(草地减速并推回)
+  const idx = nearestIndex(k.pos, k.idxHint);
+  k.idxHint = idx;
+  const c = center[idx];
+  const lateral = k.pos.clone().sub(c.pos).dot(c.nor);
+  if (Math.abs(lateral) > ROAD_W) {
+    k.speed *= 0.90;
+    const over = Math.abs(lateral) - ROAD_W;
+    k.pos.addScaledVector(c.nor, -Math.sign(lateral) * Math.min(over, 18*dt));
+  }
+
+  k.pos.y = 0;
+  k.mesh.position.copy(k.pos);
+  if (k.spin <= 0) k.mesh.rotation.y = k.angle;
+
+  // 车轮转动
+  const spin = k.speed * dt * 1.6;
+  k.mesh.userData.wheels.forEach(w => w.rotation.x += spin);
+
+  updateProgress(k, idx);
+}
+
+function coastKart(k, dt) {
+  // 冲线后自动巡航一会
+  k.speed = Math.max(0, k.speed - FRICTION*0.5*dt);
+  const idx = nearestIndex(k.pos, k.idxHint); k.idxHint = idx;
+  const c = center[idx];
+  const target = pointOnTrack(idx+8, 0);
+  const desired = Math.atan2(target.x - k.pos.x, target.z - k.pos.z);
+  k.angle += angleDiff(desired, k.angle) * Math.min(1, dt*3);
+  k.pos.addScaledVector(forwardVec(k.angle), k.speed*dt);
+  k.pos.y=0; k.mesh.position.copy(k.pos); k.mesh.rotation.y=k.angle;
+}
+
+function angleDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI*2;
+  while (d < -Math.PI) d += Math.PI*2;
+  return d;
+}
+
+// 进度 / 圈数
+function updateProgress(k, idx) {
+  const prev = k.lastIdx;
+  // 必须经过赛道中段才允许记圈,防止起跑线附近来回抖动/起步幻影圈
+  if (idx > SAMPLES * 0.4 && idx < SAMPLES * 0.65) k.halfway = true;
+  // 正向跨越起跑线(从接近 SAMPLES 回到 0)且已过半程
+  if (prev > SAMPLES - 70 && idx < 70 && k.halfway) {
+    k.halfway = false;
+    k.lap++;
+    if (k.isPlayer && k.lap < TOTAL_LAPS) {
+      showCenter('LAP ' + (k.lap + 1), '#16d3ff');
+      setTimeout(hideCenter, 800);
+    }
+    if (k.lap >= TOTAL_LAPS && k.finishTime == null) {
+      k.finishTime = performance.now();
+      if (k.isPlayer) { showCenter('FINISH!', '#ffd23a'); setTimeout(()=>{ hideCenter(); endRace(); }, 900); }
+    }
+  }
+  k.lastIdx = idx;
+  k.progress = k.lap * SAMPLES + idx;
+}
+
+// ============================================================
+//  AI
+// ============================================================
+function updateAI(k, dt) {
+  if (k.finishTime != null) { coastKart(k, dt); return; }
+  const idx = nearestIndex(k.pos, k.idxHint); k.idxHint = idx;
+
+  if (raceStartLock) { k.speed = Math.max(0, k.speed - FRICTION*dt); updateProgressFromMove(k, idx, dt); return; }
+
+  // 前瞻点(速度越快看得越远)
+  const look = 10 + Math.floor(Math.min(28, k.speed * 0.5));
+  // 略带随机走线,模拟抢内线
+  const lane = Math.sin(idx * 0.05 + k.color) * (ROAD_W * 0.45);
+  const target = pointOnTrack(idx + look, lane);
+  const desired = Math.atan2(target.x - k.pos.x, target.z - k.pos.z);
+  const diff = angleDiff(desired, k.angle);
+  k.angle += Math.max(-TURN_RATE*1.4*dt, Math.min(TURN_RATE*1.4*dt, diff*2.2*dt*4));
+
+  // 速度:弯道减速。用前瞻角度大小判断弯急不急
+  const sharp = Math.abs(diff);
+  const targetSpeed = sharp > 0.5 ? 34 : (sharp > 0.25 ? 46 : 56);
+  if (k.spin <= 0) {
+    if (k.speed < targetSpeed) k.speed += ACCEL*0.95*dt;
+    else k.speed -= BRAKE*0.4*dt;
+  }
+
+  // AI 使用道具
+  k.aiItemCd -= dt;
+  if (k.item && k.aiItemCd <= 0) {
+    useItem(k);
+    k.aiItemCd = 3 + Math.random()*5;
+  }
+
+  applyBoostAndMove(k, dt);
+}
+
+// 倒计时阶段也要维护 lastIdx,避免开局误判
+function updateProgressFromMove(k, idx, dt) {
+  k.pos.y = 0;
+  k.mesh.position.copy(k.pos);
+  k.lastIdx = idx;
+}
+
+// ============================================================
+//  道具系统
+// ============================================================
+function giveItem(k) {
+  if (k.item) return;
+  // 领先者更可能拿香蕉(防御),落后者更可能拿导弹/加速
+  let pool;
+  if (k.rank <= 2) pool = ['banana','banana','boost','missile'];
+  else pool = ['missile','boost','banana','missile'];
+  k.item = pool[Math.floor(Math.random()*pool.length)];
+  if (k.isPlayer) toast('获得道具:' + ITEM_ICON[k.item] + ({banana:'香蕉皮',missile:'追踪导弹',boost:'氮气'}[k.item]), '#16d3ff');
+}
+
+function useItem(k) {
+  if (!k.item) return;
+  const type = k.item; k.item = '';
+  if (type === 'boost') {
+    k.boost = Math.max(k.boost, 1.4);
+    if (k.isPlayer) toast('氮气喷射!⚡', '#ffd23a');
+  } else if (type === 'banana') {
+    dropBanana(k);
+  } else if (type === 'missile') {
+    fireMissile(k);
+  }
+}
+
+function dropBanana(k) {
+  const back = k.pos.clone().addScaledVector(forwardVec(k.angle), -4);
+  const mesh = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.3, 8, 14),
+    new THREE.MeshLambertMaterial({ color: 0xffe000 }));
+  mesh.position.set(back.x, 0.6, back.z);
+  mesh.rotation.x = Math.PI/2;
+  scene.add(mesh);
+  bananas.push({ mesh, life: 25, owner: k });
+}
+
+function fireMissile(k) {
+  // 锁定排名在前面最近的一辆车
+  let target = null, bestProg = Infinity;
+  karts.forEach(o => {
+    if (o === k) return;
+    if (o.progress > k.progress && o.progress < bestProg) { bestProg = o.progress; target = o; }
+  });
+  if (!target) {
+    // 没有前车则锁定最近的任意车
+    let bd = Infinity;
+    karts.forEach(o=>{ if(o!==k){ const d=o.pos.distanceToSquared(k.pos); if(d<bd){bd=d;target=o;} } });
+  }
+  const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.5, 2, 10),
+    new THREE.MeshLambertMaterial({ color: 0xff3322, emissive: 0x551100 }));
+  mesh.rotation.x = Math.PI/2;
+  const startPos = k.pos.clone().addScaledVector(forwardVec(k.angle), 3);
+  mesh.position.set(startPos.x, 1, startPos.z);
+  scene.add(mesh);
+  missiles.push({ mesh, owner: k, target, life: 6, speed: 75, idxHint: k.idxHint });
+  if (k.isPlayer) toast('导弹发射!🚀 锁定 ' + (target?target.name:'前车'), '#ff7a3a');
+}
+
+function updateItems(dt) {
+  // 道具箱旋转/拾取/重生
+  itemBoxes.forEach(b => {
+    if (b.active) {
+      b.mesh.rotation.y += dt*2;
+      b.mesh.position.y = 1.6 + Math.sin(performance.now()*0.004)*0.25;
+      karts.forEach(k => {
+        if (!k.item && k.pos.distanceTo(b.mesh.position) < 2.6) {
+          giveItem(k);
+          b.active = false; b.respawn = 4; b.mesh.visible = false;
+        }
+      });
+    } else {
+      b.respawn -= dt;
+      if (b.respawn <= 0) { b.active = true; b.mesh.visible = true; }
+    }
+  });
+
+  // 香蕉
+  for (let i = bananas.length-1; i>=0; i--) {
+    const b = bananas[i];
+    b.life -= dt;
+    b.mesh.rotation.z += dt;
+    let hit = false;
+    karts.forEach(k => {
+      if (k.spin>0) return;
+      if (k.pos.distanceTo(b.mesh.position) < 2.2) {
+        k.spin = 1.4; k.speed *= 0.3; k.boost = 0;
+        if (k.isPlayer) toast('踩到香蕉皮!打滑中…', '#ffcc00');
+        else if (b.owner && b.owner.isPlayer) toast(k.name+' 踩中你的香蕉!','#2fd06a');
+        hit = true;
+      }
+    });
+    if (hit || b.life <= 0) { scene.remove(b.mesh); bananas.splice(i,1); }
+  }
+
+  // 导弹
+  for (let i = missiles.length-1; i>=0; i--) {
+    const m = missiles[i];
+    m.life -= dt;
+    let dir;
+    if (m.target && m.target.spin <= 0) {
+      dir = m.target.pos.clone().sub(m.mesh.position);
+      dir.y = 0;
+      if (dir.length() < 2.6) {
+        m.target.spin = 1.6; m.target.speed *= 0.25; m.target.boost = 0;
+        if (m.target.isPlayer) toast('被导弹击中!','#ff4444');
+        else if (m.owner && m.owner.isPlayer) toast('导弹命中 '+m.target.name+'!','#2fd06a');
+        scene.remove(m.mesh); missiles.splice(i,1); continue;
+      }
+      dir.normalize();
+    } else {
+      // 没目标:沿赛道前进
+      const idx = nearestIndex(m.mesh.position, m.idxHint); m.idxHint=idx;
+      const t = pointOnTrack(idx+8, 0).sub(m.mesh.position); t.y=0;
+      dir = t.normalize();
+    }
+    m.mesh.position.addScaledVector(dir, m.speed*dt);
+    m.mesh.position.y = 1;
+    m.mesh.rotation.z = Math.atan2(dir.x, dir.z);
+    if (m.life <= 0) { scene.remove(m.mesh); missiles.splice(i,1); }
+  }
+}
+
+// 漂移火花(简易粒子)
+const sparks = [];
+function spawnDriftSpark(k) {
+  if (Math.random() > 0.5) return;
+  const s = new THREE.Mesh(new THREE.SphereGeometry(0.18, 5, 5),
+    new THREE.MeshBasicMaterial({ color: k.drift>=85?0xff5a18:(k.drift>=55?0xffd23a:0xffffff) }));
+  const back = k.pos.clone().addScaledVector(forwardVec(k.angle), -1.6);
+  s.position.set(back.x + (Math.random()-0.5)*2, 0.4, back.z + (Math.random()-0.5)*2);
+  scene.add(s);
+  sparks.push({ mesh: s, life: 0.4, vy: 2+Math.random()*2 });
+}
+function updateSparks(dt) {
+  for (let i=sparks.length-1;i>=0;i--){
+    const s = sparks[i]; s.life -= dt;
+    s.mesh.position.y += s.vy*dt; s.vy -= 9*dt;
+    s.mesh.scale.multiplyScalar(0.92);
+    if (s.life<=0){ scene.remove(s.mesh); sparks.splice(i,1); }
+  }
+}
+
+// ============================================================
+//  排名
+// ============================================================
+function updateRanks() {
+  const ordered = [...karts].sort((a,b)=>{
+    if (a.finishTime!=null && b.finishTime!=null) return a.finishTime-b.finishTime;
+    if (a.finishTime!=null) return -1;
+    if (b.finishTime!=null) return 1;
+    return b.progress - a.progress;
+  });
+  ordered.forEach((k,i)=> k.rank = i+1);
+}
+
+// ============================================================
+//  相机
+// ============================================================
+const camPos = new THREE.Vector3();
+const camLook = new THREE.Vector3();
+function updateCamera(instant) {
+  const k = player;
+  const fwd = forwardVec(k.angle);
+  const desired = k.pos.clone().addScaledVector(fwd, -10).add(new THREE.Vector3(0, 6.5, 0));
+  if (instant) { camPos.copy(desired); }
+  else { camPos.lerp(desired, 0.12); }
+  camera.position.copy(camPos);
+  const lookTarget = k.pos.clone().addScaledVector(fwd, 6).add(new THREE.Vector3(0,1.5,0));
+  if (instant) camLook.copy(lookTarget); else camLook.lerp(lookTarget, 0.18);
+  camera.lookAt(camLook);
+}
+
+// ============================================================
+//  主循环
+// ============================================================
+let last = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.05) dt = 0.05;   // 防止卡顿大跳
+
+  if (running) {
+    // 倒计时
+    if (countdown > 0) {
+      const before = Math.ceil(countdown - 0.9);
+      countdown -= dt;
+      const sec = Math.ceil(countdown - 0.9);
+      if (sec !== before) {
+        if (sec >= 1) showCenter(String(sec), '#fff');
+        else if (sec === 0) { showCenter('GO!', '#2fd06a'); raceStartLock = false; }
+      }
+      if (countdown <= 0) { raceStartLock = false; setTimeout(hideCenter, 500); }
+    }
+
+    updatePlayer(dt);
+    for (let i = 1; i < karts.length; i++) updateAI(karts[i], dt);
+    updateItems(dt);
+    updateSparks(dt);
+    updateRanks();
+    updateCamera(false);
+
+    // HUD
+    elSpeed.textContent = Math.round(Math.abs(player.speed) * 3.0);
+    elRank.innerHTML = player.rank + '<small>/' + NUM_KARTS + '</small>';
+    const dispLap = Math.min(player.lap + 1, TOTAL_LAPS);
+    elLap.textContent = 'LAP ' + (player.finishTime!=null?TOTAL_LAPS:Math.max(1,dispLap)) + '/' + TOTAL_LAPS;
+    elItem.textContent = ITEM_ICON[player.item] || '';
+    elNitro.style.width = player.drift + '%';
+    elNitro.classList.toggle('ready', player.drift >= 85);
+
+    if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) elToast.style.opacity = 0; }
+
+    // 玩家使用道具
+    if (keys['Space'] && player.item && !raceStartLock) { useItem(player); keys['Space'] = false; }
+  }
+
+  renderer.render(scene, camera);
+}
+
+// 预放置卡丁车以便起始画面有内容
+initKarts();
+initItemBoxes();
+updateCamera(true);
+requestAnimationFrame(loop);
+
+document.getElementById('startBtn').addEventListener('click', startRace);
+document.getElementById('restartBtn').addEventListener('click', restart);
+
+})();
+</script>
+</body>
+</html>
